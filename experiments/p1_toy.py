@@ -6,7 +6,7 @@ import argparse, json, pathlib
 import numpy as np
 from scipy.stats import beta as beta_dist
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
-from cellsdir import CellsDirichlet, choose_M
+from cellsdir import CellsDirichlet, choose_M, RegionConformal
 from cellsdir.synthetic import toy2d, batches
 
 ap = argparse.ArgumentParser()
@@ -14,6 +14,7 @@ ap.add_argument("--reps", type=int, default=200)
 ap.add_argument("--Ns", type=int, nargs="+", default=[2000, 8000, 32000])
 ap.add_argument("--level", type=float, default=0.90)
 ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--n_regions", type=int, default=5)
 args = ap.parse_args()
 rng = np.random.default_rng(args.seed)
 L_TRUE = 2.8                                    # Lipschitz bound of eta in toy2d
@@ -27,9 +28,11 @@ for N in args.Ns:
     M_bal, _ = choose_M(Ze, lambda: batches(Zc0, yc0), [int(N / k) for k in (400, 200, 100, 50, 25)], 2, undersmooth=1.0)
     M_us = min(3 * M_bal, N // 10)
     cov = {k: [] for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]}
-    wid = {k: [] for k in cov}; means = []; sds = []
+    wid = {k: [] for k in cov}; means = []; sds = []; means_us = []; sds_us = []
     base_bal = CellsDirichlet(2, level=args.level).fit_centres(Ze, M_bal, args.seed)
     base_us = CellsDirichlet(2, level=args.level).fit_centres(Ze, M_us, args.seed)
+    rc = RegionConformal(n_regions=args.n_regions, seed=args.seed).fit_regions(base_bal.centres)
+    reg_q = rc.cell_to_region[base_bal.nearest(Zq)[0]]           # region of each query point
     for _ in range(args.reps):
         Zc, yc, _ = toy2d(N, rng)
         outs = {}
@@ -47,13 +50,33 @@ for N in args.Ns:
         for k, (lo, hi) in ivs.items():
             cov[k].append((lo <= p1) & (p1 <= hi)); wid[k].append(hi - lo)
         means.append(m); sds.append(np.sqrt(m * (1 - m) / (o["alpha"].sum(1) + 1)))
+        mu = ou["mean"][:, 1]; means_us.append(mu); sds_us.append(np.sqrt(mu * (1 - mu) / (ou["alpha"].sum(1) + 1)))
+        mem = {"bal": outs["bal"].memory_floats(), "us": outs["us"].memory_floats()}
     vr = float(np.median(np.std(means, 0) / np.mean(sds, 0)))
-    results[N] = dict(M_balanced=M_bal, M_undersmoothed=M_us, variance_ratio=vr,
-                      **{k: dict(coverage=float(np.mean(cov[k])), width=float(np.mean(wid[k]))) for k in cov})
-    print(f"N={N} M_bal={M_bal} M_us={M_us} variance ratio={vr:.2f}")
-    for k in cov: print(f"   {k:20s} coverage={np.mean(cov[k]):.3f} width={np.mean(wid[k]):.3f}")
+    vr_us = float(np.median(np.std(means_us, 0) / np.mean(sds_us, 0)))
+    R = args.reps; regs = np.unique(reg_q)
+    def summ(k):
+        C = np.array(cov[k])                                       # reps x query points
+        c = float(C.mean()); cr = [float(C[:, reg_q == r].mean()) for r in regs]
+        return dict(coverage=c, mcse=float(np.sqrt(c * (1 - c) / R)), worst_region=min(cr),
+                    mcse_worst=float(np.sqrt(min(cr) * (1 - min(cr)) / R)),
+                    region_coverage=cr, worst_point=float(C.mean(0).min()), width=float(np.mean(wid[k])))
+    results[N] = dict(M_balanced=M_bal, M_undersmoothed=M_us, variance_ratio=vr, variance_ratio_us=vr_us,
+                      memory_floats=dict(DIP_style_density="n/a (not modelled)", balanced=mem["bal"],
+                                         undersmoothed=mem["us"]),
+                      **{k: summ(k) for k in cov})
+    print(f"N={N} M_bal={M_bal} M_us={M_us} var.ratio bal={vr:.2f} us={vr_us:.2f} "
+          f"memory floats bal={mem['bal']} us={mem['us']}")
+    print(f"   {'method':20s} {'cov':>6s} {'+-se':>6s} {'worst reg':>9s} {'worst pt':>8s} {'width':>7s}")
+    for k in cov:
+        r_ = results[N][k]
+        print(f"   {k:20s} {r_['coverage']:6.3f} {r_['mcse']:6.3f} {r_['worst_region']:9.3f} "
+              f"{r_['worst_point']:8.3f} {r_['width']:7.4f}")
+slopes = {k: float(np.polyfit(np.log(args.Ns), np.log([results[N][k]["width"] for N in args.Ns]), 1)[0])
+          for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]} if len(args.Ns) > 1 else {}
+print("log-log width slope vs N:", {k: round(v, 3) for k, v in slopes.items()})
 out = pathlib.Path("results"); (out / "figs").mkdir(parents=True, exist_ok=True)
-json.dump(dict(args=vars(args), results=results), open(out / "p1_toy.json", "w"), indent=1)
+json.dump(dict(args=vars(args), results=results, width_slopes=slopes), open(out / "p1_toy.json", "w"), indent=1)
 fig, ax = plt.subplots(1, 2, figsize=(9, 3.4))
 for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]:
     ax[0].plot(args.Ns, [results[N][k]["coverage"] for N in args.Ns], "o-", label=k)
