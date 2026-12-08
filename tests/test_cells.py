@@ -54,3 +54,14 @@ def test_choose_M_runs():
     Ze, _, _ = toy2d(10000, rng); Zc, yc, _ = toy2d(10000, rng)
     M, ll = choose_M(Ze, lambda: batches(Zc, yc), [10, 40, 160], 2)
     assert M in (20, 80, 320)
+
+
+def test_sqrt_rule_M():
+    from cellsdir import sqrt_rule_M
+    import pytest
+    assert sqrt_rule_M(10000, 1.0) == 100
+    assert sqrt_rule_M(2000, 0.5) == 22
+    assert sqrt_rule_M(128000, 2.0) == 716
+    assert sqrt_rule_M(1, 0.5) == 2
+    with pytest.raises(ValueError):
+        sqrt_rule_M(100, 0.0)

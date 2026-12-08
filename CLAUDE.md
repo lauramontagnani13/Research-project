@@ -35,3 +35,5 @@ Code: `src/cellsdir/cells.py`, `src/cellsdir/conformal.py`; toy tasks in `src/ce
 7. Add a test for each new function. Keep numpy/sklearn for the method; torch only for encoders.
 8. After every run append 3–5 lines to `results/LOG.md`: command, key numbers, decision. If a result
    contradicts the proposal, say so plainly. Do not tune until it looks good.
+9. After each pivot, update the "Results so far" section of README.md: key numbers, what held or
+   contradicted the proposal, and the decision.

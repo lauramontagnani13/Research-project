@@ -6,7 +6,7 @@ import argparse, json, pathlib
 import numpy as np
 from scipy.stats import beta as beta_dist
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
-from cellsdir import CellsDirichlet, choose_M, RegionConformal
+from cellsdir import CellsDirichlet, choose_M, sqrt_rule_M, RegionConformal
 from cellsdir.synthetic import toy2d, batches
 
 ap = argparse.ArgumentParser()
@@ -15,6 +15,10 @@ ap.add_argument("--Ns", type=int, nargs="+", default=[2000, 8000, 32000])
 ap.add_argument("--level", type=float, default=0.90)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--n_regions", type=int, default=5)
+ap.add_argument("--M_rule", choices=["choose_M", "sqrt"], default="choose_M",
+                help="choose_M (data-driven) or sqrt: M_balanced = round(m_scale * sqrt(N))")
+ap.add_argument("--m_scale", type=float, default=1.0,
+                help="fixed constant for --M_rule sqrt: M_balanced = round(m_scale * sqrt(N))")
 args = ap.parse_args()
 rng = np.random.default_rng(args.seed)
 L_TRUE = 2.8                                    # Lipschitz bound of eta in toy2d
@@ -25,7 +29,10 @@ results = {}
 for N in args.Ns:
     Ze, _, _ = toy2d(20000, rng)
     Zc0, yc0, _ = toy2d(N, rng)
-    M_bal, _ = choose_M(Ze, lambda: batches(Zc0, yc0), [int(N / k) for k in (400, 200, 100, 50, 25)], 2, undersmooth=1.0)
+    if args.M_rule == "sqrt":
+        M_bal = sqrt_rule_M(N, args.m_scale)
+    else:
+        M_bal, _ = choose_M(Ze, lambda: batches(Zc0, yc0), [int(N / k) for k in (400, 200, 100, 50, 25)], 2, undersmooth=1.0)
     M_us = min(3 * M_bal, N // 10)
     cov = {k: [] for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]}
     wid = {k: [] for k in cov}; means = []; sds = []; means_us = []; sds_us = []
@@ -75,12 +82,13 @@ for N in args.Ns:
 slopes = {k: float(np.polyfit(np.log(args.Ns), np.log([results[N][k]["width"] for N in args.Ns]), 1)[0])
           for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]} if len(args.Ns) > 1 else {}
 print("log-log width slope vs N:", {k: round(v, 3) for k, v in slopes.items()})
+tag = "p1_toy" if args.M_rule == "choose_M" else f"p1_toy_sqrt_m{args.m_scale:g}"
 out = pathlib.Path("results"); (out / "figs").mkdir(parents=True, exist_ok=True)
-json.dump(dict(args=vars(args), results=results, width_slopes=slopes), open(out / "p1_toy.json", "w"), indent=1)
+json.dump(dict(args=vars(args), results=results, width_slopes=slopes), open(out / f"{tag}.json", "w"), indent=1)
 fig, ax = plt.subplots(1, 2, figsize=(9, 3.4))
 for k in ["DIP-style", "cells balanced", "cells undersmoothed", "cells + margin"]:
     ax[0].plot(args.Ns, [results[N][k]["coverage"] for N in args.Ns], "o-", label=k)
     ax[1].loglog(args.Ns, [results[N][k]["width"] for N in args.Ns], "o-", label=k)
 ax[0].axhline(args.level, ls=":", c="k"); ax[0].set_xscale("log"); ax[0].set_xlabel("N"); ax[0].set_ylabel("coverage of eta")
 ax[1].set_xlabel("N"); ax[1].set_ylabel("width"); ax[0].legend(fontsize=7)
-plt.tight_layout(); plt.savefig(out / "figs" / "p1_toy.pdf")
+plt.tight_layout(); ax[0].set_title(tag, fontsize=8); plt.savefig(out / "figs" / f"{tag}.pdf")

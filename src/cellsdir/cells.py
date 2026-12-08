@@ -92,3 +92,11 @@ def choose_M(Z_embed: np.ndarray, count_batches_factory, candidates: Sequence[in
             ll[M] += np.log(a[np.arange(len(yh)), yh] / a.sum(1)).sum()
     best = max(ll, key=ll.get)
     return int(round(best * undersmooth)), ll
+
+
+def sqrt_rule_M(N: int, m_scale: float) -> int:
+    """Number of cells by the fixed rule M = round(m_scale * sqrt(N)), at least 2 (alternative to choose_M).
+    m_scale is a fixed constant (cells per sqrt(N)), not a bias-to-noise ratio."""
+    if N < 1 or m_scale <= 0:
+        raise ValueError("need N >= 1 and m_scale > 0")
+    return max(2, int(round(m_scale * np.sqrt(N))))
